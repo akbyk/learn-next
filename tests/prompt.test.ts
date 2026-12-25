@@ -50,6 +50,10 @@ describe("prompt", () => {
 	it("only lets the model pick recent notes as source", () => {
 		expect(JSON.stringify(topicSchema(input.recent))).toContain('"enum":["Docker Volumes"]');
 	});
+	it("fixes the mix of 5 close, 2 deeper and 1 wildcard", () => {
+		const kinds = JSON.stringify(topicSchema(input.recent)).match(/"enum":\["(close|deeper|wildcard)"\]/g)!;
+		expect(kinds.map((k) => k.slice(9, -2)).join(" ")).toBe("close close close close close deeper deeper wildcard");
+	});
 });
 
 describe("validation", () => {

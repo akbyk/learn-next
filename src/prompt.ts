@@ -4,6 +4,13 @@ import { titleKey } from "./text";
 export const KINDS = ["close", "deeper", "wildcard"] as const;
 export type Kind = (typeof KINDS)[number];
 
+/** The kinds of the 8 topics, in order. */
+const MIX: Kind[] = [
+	...Array<Kind>(5).fill("close"),
+	...Array<Kind>(2).fill("deeper"),
+	"wildcard",
+];
+
 export interface Suggestion {
 	title: string;
 	kind: Kind;
@@ -50,8 +57,10 @@ Rules:
 Fields:
 - "title": the usual name of the topic, 1 to 5 words.
 - "summary": one sentence defining the topic. Don't mention the source note.
-- "reason": one sentence on why the topic matters next to the source note.
-- "question": one open question that writing the note should answer. Start with How, Why, When or What. No yes/no questions.
+- "reason": one sentence on why the topic matters next to the source note. Write about the topic itself. Never mention the student, the reader or their notes.
+- "question": one short, open question that writing the note should answer, at most 15 words. Start with How, Why, When or What. No yes/no questions. Ask about the topic in general. Don't build a claim, a number or an example into the question, because it could be wrong.
+  - Good: "How does a bind mount differ from a named volume, and when would you choose each?"
+  - Bad: "Why do bind mounts require root access?" It claims something that isn't true.
 
 Write in English. Answer only with JSON.`;
 
@@ -83,28 +92,33 @@ function titleList(titles: string[], maxChars: number): string {
 	return list.trimEnd();
 }
 
-/** JSON schema for Ollama. The source is an enum, so the model can only pick a recent note. */
+/**
+ * JSON schema for Ollama. The source is an enum, so the model can only pick a recent
+ * note. prefixItems gives each of the 8 places its own kind, because the model
+ * ignores the mix when it's only asked for in the prompt.
+ */
 export function topicSchema(recent: RecentNote[]): object {
 	const text = { type: "string" };
+	const source = { type: "string", enum: [...new Set(recent.map((n) => n.title))] };
 	return {
 		type: "object",
 		properties: {
 			topics: {
 				type: "array",
-				minItems: 8,
-				maxItems: 8,
-				items: {
+				minItems: MIX.length,
+				maxItems: MIX.length,
+				prefixItems: MIX.map((kind) => ({
 					type: "object",
 					properties: {
 						title: text,
-						kind: { type: "string", enum: KINDS },
-						source: { type: "string", enum: [...new Set(recent.map((n) => n.title))] },
+						kind: { type: "string", enum: [kind] },
+						source,
 						summary: text,
 						reason: text,
 						question: text,
 					},
 					required: ["title", "kind", "source", "summary", "reason", "question"],
-				},
+				})),
 			},
 		},
 		required: ["topics"],
