@@ -48,9 +48,11 @@ A refill runs by itself about a minute after the last `#learn` page is gone. It 
 
 Each takes effect after a minute, so you can undo it.
 
+To get more pages at any time, also while you still have some, click the graduation cap in the left sidebar strip.
+
 If you delete several pages at once, a notice asks whether you meant to, in case it was a sync problem.
 
-Commands: **Refill now**, **Open related notes** and **Show closest notes** (logs similarity scores, to tune the duplicate threshold).
+Commands: **Refill now** (same as the button), **Open related notes** and **Show closest notes** (logs similarity scores, to tune the duplicate threshold).
 
 ## Development
 

@@ -12,6 +12,7 @@ let data: LearnNextData;
 let now: number;
 let answers: (string | Error)[];
 let calls: number;
+let started: number;
 let created: string[][];
 let dropped: DroppedTopic[];
 let errors: string[];
@@ -36,6 +37,7 @@ function restart(): void {
 		},
 		dropDuplicates: async (topics) => ({ topics, dropped: [] }),
 		createPages: async (topics) => topics.map((t) => t.title),
+		notifyStarted: () => void started++,
 		notifyCreated: (titles) => created.push(titles),
 		logDropped: (list) => dropped.push(...list),
 		notifyError: (m) => errors.push(m),
@@ -59,6 +61,7 @@ beforeEach(() => {
 	now = 0;
 	answers = [answer("Bind Mounts")];
 	calls = 0;
+	started = 0;
 	created = [];
 	dropped = [];
 	errors = [];
@@ -124,6 +127,13 @@ describe("refill", () => {
 		expect(errors).toHaveLength(1);
 		expect(dropped).toMatchObject([{ title: "Docker Volumes" }]);
 		expect(calls).toBe(1);
+	});
+	it("makes more pages by hand while there are still learn pages", async () => {
+		await stayAt(3);
+		expect(started).toBe(0);
+		await refiller.run(true);
+		expect(created).toEqual([["Bind Mounts"]]);
+		expect(started).toBe(1);
 	});
 	it("runs only one at a time", async () => {
 		await Promise.all([refiller.run(true), refiller.run(true)]);

@@ -75,6 +75,7 @@ export default class LearnNextPlugin extends Plugin {
 			dropDuplicates: (topics) =>
 				dropDuplicates(topics, this.data.rejected, this.embeddings, embed),
 			createPages: (topics) => this.createPages(topics),
+			notifyStarted: () => new Notice("Learn Next: looking for topics. This can take 10 minutes, so just keep working.", 5_000),
 			notifyCreated: (titles) => new Notice(`Learn Next: new topics to learn: ${titles.join(", ")}.`, 8_000),
 			logDropped: (dropped) => {
 				console.info("Learn Next: dropped suggestions");
@@ -94,6 +95,9 @@ export default class LearnNextPlugin extends Plugin {
 			vaultName: this.app.vault.getName(),
 			notify: (message) => new Notice(`Learn Next: ${message}`, 10_000),
 		});
+
+		// Makes more pages at any time, also while there are still learn pages.
+		this.addRibbonIcon("graduation-cap", "Find more topics to learn", () => void this.refiller.run(true));
 
 		this.addSettingTab(new LearnNextSettingTab(this.app, this));
 		this.addCommand({

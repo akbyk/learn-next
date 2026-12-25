@@ -74,6 +74,15 @@ it("goes through a full round", async () => {
 	expect(todoistCalls).toBe(0); // no token
 });
 
+it("makes pages from the sidebar button while a learn page is left", async () => {
+	app.edit("Tech/Hand.md", "Tagged by hand #learn");
+	await pass(70_000);
+	expect(notices).toEqual([]); // no refill by itself
+	(plugin as unknown as { ribbon: (() => void)[] }).ribbon[0]!();
+	await pass(1000);
+	expect(stored().pages).toHaveLength(2);
+});
+
 it("keeps working when Todoist fails", async () => {
 	plugin.data.settings.todoistToken = "test";
 	await pass(70_000);

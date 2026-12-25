@@ -26,6 +26,8 @@ export interface RefillDeps {
 	dropDuplicates: (topics: Suggestion[]) => Promise<PendingRefill>;
 	/** Creates the pages, and returns the titles of those that worked. */
 	createPages: (topics: Suggestion[]) => Promise<string[]>;
+	/** A refill started by hand. It takes minutes, so the click needs an answer. */
+	notifyStarted: () => void;
 	notifyCreated: (titles: string[]) => void;
 	notifyError: (message: string) => void;
 	/** Something was dropped. Useful for tuning the threshold. */
@@ -57,6 +59,7 @@ export class Refiller {
 		}
 		this.running = true;
 		this.deps.onRunning(true);
+		if (manual) this.deps.notifyStarted();
 		try {
 			if (!vault.techFolderExists()) throw new Error(`The "${CONFIG.techFolder}" folder is missing.`);
 			// Topics saved earlier but never turned into pages save a slow model run.

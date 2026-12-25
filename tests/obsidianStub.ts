@@ -102,6 +102,10 @@ export class Plugin {
 		this.commands.set(c.id, c.callback);
 	}
 	addStatusBarItem = (): object => element;
+	ribbon: (() => void)[] = [];
+	addRibbonIcon(_icon: string, _title: string, callback: () => void): void {
+		this.ribbon.push(callback);
+	}
 	addSettingTab(): void {}
 	registerView(): void {}
 	registerEvent(): void {}
