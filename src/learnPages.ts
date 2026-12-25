@@ -2,7 +2,7 @@ import { CONFIG } from "./config";
 import type { Kind, Suggestion } from "./prompt";
 import type { LearnNextData, TrackedPage } from "./state";
 import { cleanFilename, titleKey } from "./text";
-import { baseName, isInFolder, type NoteInfo, type VaultPort } from "./vault";
+import { baseName, isInFolder, parentFolder, type NoteInfo, type VaultPort } from "./vault";
 
 /** How a tracked page looks in the vault right now. */
 type PageStatus =
@@ -280,7 +280,10 @@ export async function createPages(
 	const created: TrackedPage[] = [];
 	const failed: { title: string; error: string }[] = [];
 	for (const topic of topics) {
-		const path = `${CONFIG.techFolder}/${cleanFilename(topic.title)}.md`;
+		// Next to the source note, so the page lands in the right subject folder.
+		const sourceFolder = parentFolder(topic.sourcePath);
+		const usable = isInFolder(`${sourceFolder}/`, CONFIG.techFolder) && vault.folderExists(sourceFolder);
+		const path = `${usable ? sourceFolder : CONFIG.techFolder}/${cleanFilename(topic.title)}.md`;
 		const id = deps.newId();
 		const now = new Date(deps.now());
 		// The source may have been deleted since the refill. Then the link is just unresolved.

@@ -5,12 +5,14 @@ import {
 	BadAnswerError,
 	buildPrompt,
 	parseTopics,
+	pickTopics,
 	topicSchema,
 	validateTopics,
 	type Suggestion,
 } from "./prompt";
 import { collectInput } from "./recent";
-import type { LearnNextData, PendingRefill } from "./state";
+import type { DroppedTopic, LearnNextData, PendingRefill } from "./state";
+import { titleKey } from "./text";
 import type { VaultPort } from "./vault";
 
 export interface RefillDeps {
@@ -22,53 +24,60 @@ export interface RefillDeps {
 	generate: (prompt: { system: string; user: string }, schema: object) => Promise<string>;
 	/** Drops topics that mean the same as something known. */
 	dropDuplicates: (topics: Suggestion[]) => Promise<PendingRefill>;
-	/** Suggestions are waiting for a review. */
-	notifyReady: (pending: PendingRefill) => void;
+	/** Creates the pages, and returns the titles of those that worked. */
+	createPages: (topics: Suggestion[]) => Promise<string[]>;
+	notifyCreated: (titles: string[]) => void;
 	notifyError: (message: string) => void;
-	/** The running state or the pending suggestions changed, so the status bar should too. */
-	onChange: () => void;
+	/** Something was dropped. Useful for tuning the threshold. */
+	logDropped: (dropped: DroppedTopic[]) => void;
+	/** A refill started or stopped. */
+	onRunning: (running: boolean) => void;
 }
 
 /** Runs refills, one at a time, by command or when no #learn pages are left. */
 export class Refiller {
-	running = false;
+	private running = false;
 	private trigger = new RefillTrigger();
-	/** The suggestions Alaz was already told about in this session. */
-	private announced: PendingRefill | null = null;
 
 	constructor(private deps: RefillDeps) {}
 
 	/** Starts a refill if one is due. Returns when to check again, if waiting. */
 	onCheck(check: CheckResult): number | null {
 		const { due, nextCheckAt } = this.trigger.decide(check, this.deps.now());
-		if (due && !this.running) {
-			const { pending } = this.deps.data;
-			if (pending && pending.topics.length > 0 && pending !== this.announced) {
-				// Left over from an earlier session. Offer these before making new ones.
-				this.announce(pending);
-			} else {
-				void this.run(false);
-			}
-		}
+		if (due && !this.running) void this.run(false);
 		return nextCheckAt;
 	}
 
-	/** Makes new suggestions. Replaces earlier ones only if it succeeds. */
+	/** Finds topics and creates their pages. */
 	async run(manual: boolean): Promise<void> {
-		const { data, save, notifyError, onChange } = this.deps;
+		const { vault, data, save, notifyError } = this.deps;
 		if (this.running) {
 			if (manual) notifyError("Already looking for topics.");
 			return;
 		}
 		this.running = true;
-		onChange();
+		this.deps.onRunning(true);
 		try {
-			const pending = await this.makeSuggestions();
-			data.pending = pending;
+			if (!vault.techFolderExists()) throw new Error(`The "${CONFIG.techFolder}" folder is missing.`);
+			// Topics saved earlier but never turned into pages save a slow model run.
+			let topics = this.newTopics(data.pending?.topics ?? []);
+			if (topics.length === 0) {
+				const pending = await this.makeSuggestions();
+				if (pending.dropped.length > 0) this.deps.logDropped(pending.dropped);
+				data.pending = pending;
+				await save(); // so that closing Obsidian now doesn't waste the result
+				topics = this.newTopics(pending.topics);
+			}
+			const created = await this.deps.createPages(pickTopics(topics, CONFIG.batchMax));
+			data.pending = null;
 			await save();
-			if (pending.topics.length === 0) this.trigger.stopForSession();
-			else if (manual) this.trigger.resume();
-			this.announce(pending);
+			if (created.length === 0) {
+				this.trigger.stopForSession();
+				notifyError("No new topics this time. Everything suggested was too close to what you already have.");
+				return;
+			}
+			if (manual) this.trigger.resume();
+			this.deps.notifyCreated(created);
 		} catch (error) {
 			// Automatic refills try again after a restart, so there is only one notice.
 			this.trigger.stopForSession();
@@ -76,18 +85,18 @@ export class Refiller {
 			notifyError(error instanceof Error ? error.message : String(error));
 		} finally {
 			this.running = false;
-			onChange();
+			this.deps.onRunning(false);
 		}
 	}
 
-	private announce(pending: PendingRefill): void {
-		this.announced = pending;
-		this.deps.notifyReady(pending);
+	/** Leaves out topics that got a note since they were suggested. */
+	private newTopics(topics: Suggestion[]): Suggestion[] {
+		const existing = new Set(this.deps.vault.techNotes().map((n) => titleKey(n.title)));
+		return topics.filter((t) => !existing.has(titleKey(t.title)));
 	}
 
 	private async makeSuggestions(): Promise<PendingRefill> {
 		const { vault, data, now, generate } = this.deps;
-		if (!vault.techFolderExists()) throw new Error(`The "${CONFIG.techFolder}" folder is missing.`);
 		const rejectedTitles = data.rejected.map((r) => r.title);
 		const input = await collectInput(vault, now(), rejectedTitles, data.settings.focus);
 		if (input.recent.length === 0) {

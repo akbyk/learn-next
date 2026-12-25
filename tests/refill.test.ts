@@ -3,7 +3,7 @@ import { createPages } from "../src/learnPages";
 import { OllamaUnreachableError } from "../src/ollama";
 import type { Suggestion } from "../src/prompt";
 import { Refiller } from "../src/refill";
-import { parseData, type LearnNextData, type PendingRefill } from "../src/state";
+import { parseData, type DroppedTopic, type LearnNextData } from "../src/state";
 import { FakeVault } from "./fakeVault";
 
 const MIN = 60_000;
@@ -12,7 +12,8 @@ let data: LearnNextData;
 let now: number;
 let answers: (string | Error)[];
 let calls: number;
-let ready: PendingRefill[];
+let created: string[][];
+let dropped: DroppedTopic[];
 let errors: string[];
 let refiller: Refiller;
 
@@ -34,9 +35,11 @@ function restart(): void {
 			return next;
 		},
 		dropDuplicates: async (topics) => ({ topics, dropped: [] }),
-		notifyReady: (p) => ready.push(p),
+		createPages: async (topics) => topics.map((t) => t.title),
+		notifyCreated: (titles) => created.push(titles),
+		logDropped: (list) => dropped.push(...list),
 		notifyError: (m) => errors.push(m),
-		onChange: () => {},
+		onRunning: () => {},
 	});
 }
 
@@ -56,47 +59,50 @@ beforeEach(() => {
 	now = 0;
 	answers = [answer("Bind Mounts")];
 	calls = 0;
-	ready = [];
+	created = [];
+	dropped = [];
 	errors = [];
 	restart();
 });
 
 describe("refill", () => {
-	it("saves the suggestions and announces them once", async () => {
+	it("creates the pages without asking, and says so once", async () => {
 		await stayAt(0);
 		await stayAt(0);
-		expect(data.pending!.topics.map((t) => t.title)).toEqual(["Bind Mounts"]);
-		expect(ready).toHaveLength(1);
+		expect(created).toEqual([["Bind Mounts"]]);
+		expect(data.pending).toBeNull();
 		expect(calls).toBe(1);
 	});
-	it("still refills later after the preview was closed without creating", async () => {
-		await stayAt(0); // the suggestions stay in data.pending, nothing else happens
+	it("refills again the next time no pages are left", async () => {
+		await stayAt(0);
 		await stayAt(1);
 		answers = [answer("Named Pipes")];
 		await stayAt(0);
-		expect(data.pending!.topics[0]!.title).toBe("Named Pipes");
-		await refiller.run(true);
-		expect(calls).toBe(3);
+		expect(created).toEqual([["Bind Mounts"], ["Named Pipes"]]);
 	});
-	it("offers unreviewed suggestions again after a restart, without the model", async () => {
+	it("creates at most 5 pages", async () => {
+		answers = [answer("A", "B", "D", "E", "F", "G", "H", "I")];
+		await refiller.run(true);
+		expect(created[0]).toHaveLength(5);
+	});
+	it("uses topics saved by an earlier session, without the model", async () => {
+		data.pending = { topics: [suggestion("Docker Volumes"), suggestion("OverlayFS")], dropped: [] };
 		await stayAt(0);
-		restart();
-		await stayAt(0);
-		expect(ready).toHaveLength(2);
-		expect(calls).toBe(1);
+		expect(created).toEqual([["OverlayFS"]]); // Docker Volumes has a note by now
+		expect(calls).toBe(0);
 	});
 	it("retries invalid JSON once", async () => {
 		answers = ["not json", answer("Bind Mounts")];
 		await refiller.run(true);
 		expect(calls).toBe(2);
-		expect(data.pending!.topics).toHaveLength(1);
+		expect(created).toHaveLength(1);
 	});
 	it("shows an error after a second invalid answer", async () => {
 		answers = ["not json"];
 		await refiller.run(true);
 		expect(calls).toBe(2);
 		expect(errors).toHaveLength(1);
-		expect(data.pending).toBeNull();
+		expect(created).toEqual([]);
 	});
 	it("shows one notice when Ollama is off, and tries again after a restart", async () => {
 		answers = [new OllamaUnreachableError("off")];
@@ -104,29 +110,24 @@ describe("refill", () => {
 		await stayAt(1);
 		await stayAt(0);
 		expect(errors).toEqual(["off"]);
-		expect(data.pending).toBeNull();
 		answers = [answer("Bind Mounts")];
 		restart();
 		await stayAt(0);
-		expect(data.pending!.topics).toHaveLength(1);
+		expect(created).toHaveLength(1);
 	});
-	it("keeps a result where everything was dropped, and doesn't loop", async () => {
+	it("doesn't loop when everything was dropped, and logs why", async () => {
 		answers = [answer("Docker Volumes")];
 		await stayAt(0);
 		await stayAt(1);
 		await stayAt(0);
-		expect(data.pending).toMatchObject({ topics: [], dropped: [{ title: "Docker Volumes" }] });
+		expect(created).toEqual([]);
+		expect(errors).toHaveLength(1);
+		expect(dropped).toMatchObject([{ title: "Docker Volumes" }]);
 		expect(calls).toBe(1);
 	});
 	it("runs only one at a time", async () => {
 		await Promise.all([refiller.run(true), refiller.run(true)]);
 		expect(calls).toBe(1);
-	});
-	it("keeps earlier suggestions when a new refill fails", async () => {
-		await refiller.run(true);
-		answers = [new Error("boom")];
-		await refiller.run(true);
-		expect(data.pending!.topics).toHaveLength(1);
 	});
 });
 
@@ -168,6 +169,16 @@ learn-created: 2026-12-25
 		expect(vault.text("Tech/Docker Volumes.md")).toBe("# Docker Volumes\nText");
 		expect(result.failed).toHaveLength(1);
 		expect(data.pages.map((p) => p.title)).toEqual(["Bind Mounts"]);
+	});
+	it("puts the page in its source's folder", async () => {
+		vault.put("Tech/Java/Streams.md", "x");
+		await create(suggestion("Collectors", { sourcePath: "Tech/Java/Streams.md" }));
+		expect(data.pages[0]!.path).toBe("Tech/Java/Collectors.md");
+	});
+	it("uses the tech folder if the source's folder is gone or outside it", async () => {
+		vault.put("Archive/Old.md", "x");
+		await create(suggestion("One", { sourcePath: "Tech/Gone/X.md" }), suggestion("Two", { sourcePath: "Archive/Old.md" }));
+		expect(data.pages.map((p) => p.path)).toEqual(["Tech/One.md", "Tech/Two.md"]);
 	});
 	it("works when the source is gone", async () => {
 		await create(suggestion("Bind Mounts", { sourcePath: "Tech/Gone.md" }));

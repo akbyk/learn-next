@@ -36,7 +36,7 @@ export class FakeApp {
 		getName: () => "Test",
 		getMarkdownFiles: () => [...this.notes.files.keys()].map(this.file),
 		getAbstractFileByPath: (path: string) =>
-			path === "Tech" ? new TFolder() : this.notes.files.has(path) ? this.file(path) : null,
+			["Tech", "Tech/Docker"].includes(path) ? new TFolder() : this.notes.files.has(path) ? this.file(path) : null,
 		cachedRead: (file: TFile) => this.notes.read(file.path),
 		create: async (path: string, text: string) => {
 			await this.notes.create(path, text);
@@ -87,7 +87,6 @@ export class Notice {
 	constructor(message: string) {
 		notices.push(message);
 	}
-	hide(): void {}
 }
 
 const element = { addClass() {}, setText() {}, toggle() {} };

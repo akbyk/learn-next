@@ -14,6 +14,9 @@ export class FakeVault implements VaultPort {
 
 	techFolderExists = (): boolean => !this.folderMissing;
 
+	folderExists = (path: string): boolean =>
+		[...this.files.keys()].some((p) => isInFolder(p, path));
+
 	put(path: string, text: string, mtime = this.now): void {
 		this.files.set(path, { text, mtime });
 	}
@@ -77,7 +80,8 @@ export function fixtureVault(now: number): FakeVault {
 	const vault = new FakeVault();
 	vault.now = now;
 	const dir = join(process.cwd(), "tests/fixtures/Tech");
-	readdirSync(dir).sort().forEach((name, i) => {
+	const names = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((n) => n.endsWith(".md"));
+	names.map((n) => n.replace(/\\/g, "/")).sort().forEach((name, i) => {
 		vault.put(`Tech/${name}`, readFileSync(join(dir, name), "utf8"), now - i * 3_600_000);
 	});
 	return vault;

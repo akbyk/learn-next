@@ -1,6 +1,6 @@
 # Learn Next
 
-An Obsidian plugin that keeps the next few learning topics ready. When no `#learn` pages are left in your tech folder, it suggests new topics based on the notes you edited recently, creates starter pages for the ones you pick, and keeps the current one in Todoist.
+An Obsidian plugin that keeps the next few learning topics ready. When no `#learn` pages are left in your tech folder, it suggests new topics based on the notes you edited recently, creates up to 5 starter pages next to the notes that inspired them, and keeps the current one in Todoist.
 
 Note text only goes to Ollama on your own computer. Todoist gets a page title and a link.
 
@@ -14,7 +14,7 @@ Note text only goes to Ollama on your own computer. Todoist gets a page title an
   ollama pull embeddinggemma
   ```
 
-- A folder called `Tech` in the vault, with one topic per note
+- A folder called `Tech` in the vault, with one topic per note. Subfolders by subject, like `Tech/Java` and `Tech/Docker`, are used too
 - Optional: a Todoist project called `Grimoire`
 
 The names and all other constants are in `src/config.ts`. Rebuild after changing them.
@@ -38,6 +38,8 @@ To update, build again, copy the same three files, and turn the plugin off and o
 
 ## Use
 
+A refill runs by itself about a minute after the last `#learn` page is gone. It works in the background and can take 10 minutes on a slow computer. The new pages then appear in the folders of the notes that inspired them.
+
 | You do | What happens |
 |---|---|
 | Remove `#learn` from a page | It counts as finished: the note that inspired it gets a link, and its task is completed |
@@ -45,6 +47,8 @@ To update, build again, copy the same three files, and turn the plugin off and o
 | Move a page out of the folder | The plugin stops tracking it |
 
 Each takes effect after a minute, so you can undo it.
+
+If you delete several pages at once, a notice asks whether you meant to, in case it was a sync problem.
 
 Commands: **Refill now**, **Open related notes** and **Show closest notes** (logs similarity scores, to tune the duplicate threshold).
 

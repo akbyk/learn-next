@@ -23,7 +23,7 @@ export interface DroppedTopic {
 	score?: number;
 }
 
-/** A finished refill that hasn't been reviewed yet. */
+/** A finished refill whose pages haven't been created yet. Survives a restart in between. */
 export interface PendingRefill {
 	topics: Suggestion[];
 	dropped: DroppedTopic[];

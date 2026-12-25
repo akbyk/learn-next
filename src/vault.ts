@@ -14,6 +14,7 @@ export interface NoteInfo {
 
 export interface VaultPort {
 	techFolderExists(): boolean;
+	folderExists(path: string): boolean;
 	/** All markdown notes in the tech folder, including subfolders. */
 	techNotes(): NoteInfo[];
 	/** One note anywhere in the vault. */
@@ -31,6 +32,11 @@ export interface VaultPort {
 
 export function isInFolder(path: string, folder: string): boolean {
 	return path.startsWith(folder + "/");
+}
+
+/** The folder a note is in, without a slash at the end. */
+export function parentFolder(path: string): string {
+	return path.slice(0, Math.max(0, path.lastIndexOf("/")));
 }
 
 export function baseName(path: string): string {

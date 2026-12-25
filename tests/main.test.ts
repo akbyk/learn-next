@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import LearnNextPlugin from "../src/main";
-import type { LearnNextData, PendingRefill } from "../src/state";
-import type { Suggestion } from "../src/prompt";
+import type { LearnNextData } from "../src/state";
 import { FakeApp, notices, server } from "./obsidianStub";
 
-// Runs the real main.ts through one full round: refill, create, finish, delete.
+// Runs the real main.ts through one full round: refill, finish, delete.
 
 let app: FakeApp;
 let plugin: LearnNextPlugin;
@@ -30,7 +29,7 @@ beforeEach(async () => {
 		}
 		if (url.endsWith("/api/chat")) {
 			const topics = ["Bind Mounts", "OverlayFS"].map((title) => ({
-				title, kind: "close", source: "Docker Volumes", summary: `${title}.`, reason: "r", question: "q",
+				title, kind: "close", source: "Docker/Docker Volumes", summary: `${title}.`, reason: "r", question: "q",
 			}));
 			return { status: 200, text: JSON.stringify({ message: { content: JSON.stringify({ topics }) } }) };
 		}
@@ -38,7 +37,7 @@ beforeEach(async () => {
 		return { status: 500, text: "" };
 	};
 	app = new FakeApp();
-	app.notes.put("Tech/Docker Volumes.md", "# Docker Volumes\nText\n", Date.now());
+	app.notes.put("Tech/Docker/Docker Volumes.md", "# Docker Volumes\nText\n", Date.now());
 	plugin = new LearnNextPlugin(app as never, { id: "learn-next", dir: ".obsidian/plugins/learn-next" } as never);
 	await plugin.onload();
 });
@@ -53,39 +52,31 @@ it("goes through a full round", async () => {
 	await pass(30_000);
 	expect(stored()).toBeNull();
 	await pass(40_000);
-	expect(stored().pending!.topics).toHaveLength(2);
-	expect(notices).toEqual(["Learn Next: 2 new topics ready. Click to choose."]);
+	expect(stored().pages.map((p) => p.path)).toEqual(["Tech/Docker/Bind Mounts.md", "Tech/Docker/OverlayFS.md"]);
+	expect(stored().pending).toBeNull();
+	expect(notices).toEqual(["Learn Next: new topics to learn: Bind Mounts, OverlayFS."]);
 	expect(app.adapterFiles.has(".obsidian/plugins/learn-next/embeddings.json")).toBe(true);
 
-	// What the preview's button does.
-	const { pending } = plugin.data;
-	await (plugin as unknown as { createPages(p: PendingRefill, t: Suggestion[]): Promise<void> })
-		.createPages(pending!, pending!.topics);
-	expect(stored().pending).toBeNull();
-	expect(stored().pages.map((p) => p.path)).toEqual(["Tech/Bind Mounts.md", "Tech/OverlayFS.md"]);
-
-	const text = app.notes.text("Tech/Bind Mounts.md");
-	app.edit("Tech/Bind Mounts.md", text.replace("tags: [learn]", "tags: []"));
+	const text = app.notes.text("Tech/Docker/Bind Mounts.md");
+	app.edit("Tech/Docker/Bind Mounts.md", text.replace("tags: [learn]", "tags: []"));
 	await pass(62_000);
-	expect(app.notes.text("Tech/Docker Volumes.md")).toContain("- [[Bind Mounts]]");
+	expect(app.notes.text("Tech/Docker/Docker Volumes.md")).toContain("- [[Bind Mounts]]");
 	expect(stored().pages).toHaveLength(1);
 	expect(notices).toHaveLength(1);
 
-	app.remove("Tech/OverlayFS.md");
+	app.remove("Tech/Docker/OverlayFS.md");
 	await pass(62_000);
 	expect(stored().rejected.map((r) => r.title)).toEqual(["OverlayFS"]);
-	// No pages left, so the next refill ran by itself and skipped both known topics.
-	expect(stored().pending).toMatchObject({ topics: [], dropped: [{ title: "Bind Mounts" }, { title: "OverlayFS" }] });
+	// No pages left, so a refill ran by itself. Both topics are known now, so nothing was created.
+	expect(notices).toHaveLength(2);
+	expect(notices[1]).toContain("No new topics");
+	expect(stored().pages).toEqual([]);
 	expect(todoistCalls).toBe(0); // no token
 });
 
 it("keeps working when Todoist fails", async () => {
 	plugin.data.settings.todoistToken = "test";
 	await pass(70_000);
-	const { pending } = plugin.data;
-	await (plugin as unknown as { createPages(p: PendingRefill, t: Suggestion[]): Promise<void> })
-		.createPages(pending!, pending!.topics);
-	await pass(1000);
 	expect(todoistCalls).toBeGreaterThan(0);
 	expect(stored().pages).toHaveLength(2);
 });

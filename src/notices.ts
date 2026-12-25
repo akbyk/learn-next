@@ -11,10 +11,3 @@ export function askInNotice(question: string, yes: string, no: string): Promise<
 		buttons.createEl("button", { text: no });
 	});
 }
-
-/** A notice that stays until it's clicked, and then does something. */
-export function clickableNotice(text: string, onClick: () => void): Notice {
-	const notice = new Notice(text, 0);
-	notice.containerEl.addEventListener("click", onClick);
-	return notice;
-}

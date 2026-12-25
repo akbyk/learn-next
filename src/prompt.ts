@@ -24,13 +24,20 @@ export interface Suggestion {
 export interface RecentNote {
 	title: string;
 	path: string;
+	/** Folder inside the tech folder, like "Java" or "Systems/OS". Empty at the top level. */
+	folder: string;
 	excerpt: string;
+}
+
+/** How the model sees a note. The folder tells "Java/Arrays" from "JavaScript/Arrays". */
+function label(note: { title: string; folder: string }): string {
+	return note.folder ? `${note.folder}/${note.title}` : note.title;
 }
 
 export interface PromptInput {
 	recent: RecentNote[];
-	/** Titles of all notes in the tech folder, most recently edited first. */
-	existingTitles: string[];
+	/** All notes in the tech folder, most recently edited first. */
+	existing: { title: string; folder: string }[];
 	rejectedTitles: string[];
 	focus: string;
 }
@@ -43,19 +50,21 @@ export function buildPrompt(input: PromptInput): { system: string; user: string 
 	const system = `You suggest what a student should study next, based on their recent notes.
 
 The reader is a 4th-year computer engineering student. Skip beginner basics.
+The student sorts notes into folders by subject, such as a language or tool. The folder is written before the title, as in "Docker/Volumes".
 
 Rules:
 - Suggest only well-known, real concepts, tools or techniques. Never invent features or tools.
 - Each topic must be narrow enough for one note, and must be something the student has no note on yet.
-- Connect each topic to one recent note. Copy that note's title exactly into "source".
+- Connect each topic to one recent note. Copy its folder and title exactly into "source".
+- The new note is saved in the same folder as its source, so the topic must fit that folder's subject.
 - Return exactly 8 topics in this order: 5 "close", 2 "deeper", 1 "wildcard".
   - close: a neighbouring topic, at the same level as the source note.
   - deeper: how something in the source note works underneath, or an advanced part of it.
-  - wildcard: a topic from a different area that the source note makes interesting.
+  - wildcard: a less obvious topic that the source note makes interesting.
 - Spread the topics over different recent notes.
 
 Fields:
-- "title": the usual name of the topic, 1 to 5 words.
+- "title": the usual name of the topic, 1 to 5 words, without the folder. If the name alone is ambiguous, add the language or tool, such as "Java Streams" instead of "Streams".
 - "summary": one sentence defining the topic. Don't mention the source note.
 - "reason": one sentence on why the topic matters next to the source note. Write about the topic itself. Never mention the student, the reader or their notes.
 - "question": one short, open question that writing the note should answer, at most 15 words. Start with How, Why, When or What. No yes/no questions. Ask about the topic in general. Don't build a claim, a number or an example into the question, because it could be wrong.
@@ -66,9 +75,9 @@ Write in English. Answer only with JSON.`;
 
 	const parts = [
 		"Recent notes:\n\n" +
-			input.recent.map((n) => `### ${n.title}\n${n.excerpt || "(empty)"}`).join("\n\n"),
+			input.recent.map((n) => `### ${label(n)}\n${n.excerpt || "(empty)"}`).join("\n\n"),
 		"Notes that already exist, so don't suggest these topics or renamed versions of them:\n" +
-			titleList(input.existingTitles, EXISTING_TITLES_CHARS),
+			notesByFolder(input.existing, EXISTING_TITLES_CHARS),
 	];
 	if (input.rejectedTitles.length > 0) {
 		// Newest rejections are last in the list and matter most.
@@ -81,6 +90,18 @@ Write in English. Answer only with JSON.`;
 	if (focus) parts.push(`Focus this month: ${focus}\nPrefer topics that serve this focus.`);
 	parts.push("Suggest the 8 topics now.");
 	return { system, user: parts.join("\n\n") };
+}
+
+/** One line per folder. Repeating the folder for each note would cost tokens, and so time. */
+function notesByFolder(notes: { title: string; folder: string }[], maxChars: number): string {
+	const folders = new Map<string, string[]>();
+	let length = 0;
+	for (const { title, folder } of notes) {
+		length += title.length + 2;
+		if (length > maxChars) break;
+		folders.set(folder, [...(folders.get(folder) ?? []), title]);
+	}
+	return [...folders].map(([folder, titles]) => `- ${folder || "(no folder)"}: ${titles.join("; ")}`).join("\n");
 }
 
 function titleList(titles: string[], maxChars: number): string {
@@ -99,7 +120,7 @@ function titleList(titles: string[], maxChars: number): string {
  */
 export function topicSchema(recent: RecentNote[]): object {
 	const text = { type: "string" };
-	const source = { type: "string", enum: [...new Set(recent.map((n) => n.title))] };
+	const source = { type: "string", enum: [...new Set(recent.map(label))] };
 	return {
 		type: "object",
 		properties: {
@@ -144,6 +165,15 @@ export function parseTopics(raw: string): unknown[] {
 	return topics;
 }
 
+/** Picks the topics to make pages for: one deeper, one wildcard, and close ones for the rest. */
+export function pickTopics(topics: Suggestion[], max: number): Suggestion[] {
+	const first = (kind: Kind): Suggestion[] => topics.filter((t) => t.kind === kind).slice(0, 1);
+	const close = topics.filter((t) => t.kind === "close");
+	const byPriority = new Set([...first("deeper"), ...first("wildcard"), ...close, ...topics]);
+	const picked = new Set([...byPriority].slice(0, max));
+	return topics.filter((t) => picked.has(t));
+}
+
 /** Drops topics that break the rules. Duplicates by meaning are handled later, in refill.ts. */
 export function validateTopics(
 	raw: unknown[],
@@ -151,8 +181,8 @@ export function validateTopics(
 ): { topics: Suggestion[]; dropped: DroppedTopic[] } {
 	const topics: Suggestion[] = [];
 	const dropped: DroppedTopic[] = [];
-	const sources = new Map(input.recent.map((n) => [titleKey(n.title), n]));
-	const existing = new Map(input.existingTitles.map((t) => [titleKey(t), t]));
+	const sources = new Map(input.recent.map((n) => [label(n), n]));
+	const existing = new Map(input.existing.map((n) => [titleKey(n.title), label(n)]));
 	const rejected = new Map(input.rejectedTitles.map((t) => [titleKey(t), t]));
 	const seen = new Map<string, string>();
 
@@ -177,7 +207,7 @@ export function validateTopics(
 			drop("Unknown kind");
 			continue;
 		}
-		const source = sources.get(titleKey(get("source")));
+		const source = sources.get(get("source"));
 		if (!source) {
 			drop("Source is not a recent note");
 			continue;

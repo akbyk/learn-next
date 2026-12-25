@@ -7,7 +7,11 @@ export class ObsidianVault implements VaultPort {
 	constructor(private app: App, private techFolder: string) {}
 
 	techFolderExists(): boolean {
-		return this.app.vault.getAbstractFileByPath(this.techFolder) instanceof TFolder;
+		return this.folderExists(this.techFolder);
+	}
+
+	folderExists(path: string): boolean {
+		return this.app.vault.getAbstractFileByPath(path) instanceof TFolder;
 	}
 
 	techNotes(): NoteInfo[] {

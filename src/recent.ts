@@ -1,7 +1,7 @@
 import { CONFIG } from "./config";
 import type { PromptInput, RecentNote } from "./prompt";
 import { noteBody } from "./text";
-import type { NoteInfo, VaultPort } from "./vault";
+import { parentFolder, type NoteInfo, type VaultPort } from "./vault";
 
 const EXCERPT_CHARS = 400;
 
@@ -24,7 +24,12 @@ export async function collectInput(
 	const recent: RecentNote[] = [];
 	for (const note of pickRecent(notes, now)) {
 		const excerpt = noteBody(await vault.read(note.path)).slice(0, EXCERPT_CHARS);
-		recent.push({ title: note.title, path: note.path, excerpt });
+		recent.push({ title: note.title, path: note.path, folder: subject(note.path), excerpt });
 	}
-	return { recent, existingTitles: notes.map((n) => n.title), rejectedTitles, focus };
+	return { recent, existing: notes.map((n) => ({ title: n.title, folder: subject(n.path) })), rejectedTitles, focus };
+}
+
+/** "Tech/Java/Arrays.md" is about "Java". */
+function subject(path: string): string {
+	return parentFolder(path).slice(CONFIG.techFolder.length + 1);
 }

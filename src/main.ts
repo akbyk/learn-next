@@ -2,15 +2,14 @@ import { Notice, Plugin, requestUrl } from "obsidian";
 import { CONFIG } from "./config";
 import { dropDuplicates, EmbeddingStore, type EmbeddingFile } from "./embeddings";
 import { createPages, PageTracker } from "./learnPages";
-import { askInNotice, clickableNotice } from "./notices";
+import { askInNotice } from "./notices";
 import { ObsidianVault } from "./obsidianVault";
 import { Ollama, type Http } from "./ollama";
-import { PreviewModal } from "./previewModal";
 import type { Suggestion } from "./prompt";
 import { RELATED_VIEW, RelatedView } from "./relatedView";
 import { Refiller } from "./refill";
 import { LearnNextSettingTab } from "./settings";
-import { parseData, type LearnNextData, type PendingRefill } from "./state";
+import { parseData, type LearnNextData } from "./state";
 import { TodoistSync } from "./todoist";
 import { isInFolder } from "./vault";
 
@@ -30,7 +29,6 @@ export default class LearnNextPlugin extends Plugin {
 	private embedTimer: number | null = null;
 	private todoist!: TodoistSync;
 	private statusBar!: HTMLElement;
-	private readyNotice: Notice | null = null;
 	private ready = false;
 	private checkTimer: number | null = null;
 	private checking = false;
@@ -76,9 +74,17 @@ export default class LearnNextPlugin extends Plugin {
 			generate: (prompt, schema) => this.ollama.generate(prompt, schema),
 			dropDuplicates: (topics) =>
 				dropDuplicates(topics, this.data.rejected, this.embeddings, embed),
-			notifyReady: (pending) => this.notifyReady(pending),
+			createPages: (topics) => this.createPages(topics),
+			notifyCreated: (titles) => new Notice(`Learn Next: new topics to learn: ${titles.join(", ")}.`, 8_000),
+			logDropped: (dropped) => {
+				console.info("Learn Next: dropped suggestions");
+				console.table(dropped);
+			},
 			notifyError: (message) => new Notice(`Learn Next: ${message}`, 10_000),
-			onChange: () => this.updateStatusBar(),
+			onRunning: (running) => {
+				this.statusBar.setText(running ? "Finding topics…" : "");
+				this.statusBar.toggle(running);
+			},
 		});
 
 		this.todoist = new TodoistSync({
@@ -116,12 +122,9 @@ export default class LearnNextPlugin extends Plugin {
 		});
 
 		this.statusBar = this.addStatusBarItem();
-		this.statusBar.addClass("mod-clickable");
-		this.registerDomEvent(this.statusBar, "click", () => this.openPreview());
-		this.updateStatusBar();
+		this.statusBar.toggle(false);
 
 		this.register(() => {
-			this.readyNotice?.hide();
 			if (this.checkTimer !== null) window.clearTimeout(this.checkTimer);
 			if (this.embedTimer !== null) window.clearTimeout(this.embedTimer);
 		});
@@ -133,40 +136,8 @@ export default class LearnNextPlugin extends Plugin {
 		await this.saveData(this.data);
 	}
 
-	private notifyReady(pending: PendingRefill): void {
-		const count = pending.topics.length;
-		const text = count > 0
-			? `Learn Next: ${count} new topic${count === 1 ? "" : "s"} ready. Click to choose.`
-			: "Learn Next: every suggestion was dropped. Click to see why.";
-		// A refill can take 10 minutes, so the notice waits for Alaz. Only show the latest one.
-		this.readyNotice?.hide();
-		this.readyNotice = clickableNotice(text, () => this.openPreview());
-	}
-
-	private updateStatusBar(): void {
-		const { pending } = this.data;
-		let text = "";
-		if (this.refiller.running) text = "Finding topics…";
-		else if (pending) text = pending.topics.length > 0 ? `${pending.topics.length} topics ready` : "No new topics";
-		this.statusBar.setText(text);
-		this.statusBar.toggle(text !== "");
-	}
-
-	private openPreview(): void {
-		const { pending } = this.data;
-		if (!pending || this.refiller.running) return;
-		this.readyNotice?.hide(); // also when opened from the status bar
-		this.readyNotice = null;
-		new PreviewModal(this.app, pending, {
-			create: (topics) => this.createPages(pending, topics),
-			closed: async () => {
-				// Nothing left to choose from, so clear the status bar once it was seen.
-				if (pending.topics.length === 0) await this.clearPending(pending);
-			},
-		}).open();
-	}
-
-	private async createPages(pending: PendingRefill, topics: Suggestion[]): Promise<void> {
+	/** Creates the pages for a refill and returns the titles that worked. */
+	private async createPages(topics: Suggestion[]): Promise<string[]> {
 		const { created, failed } = await createPages(topics, {
 			vault: this.vault,
 			data: this.data,
@@ -175,23 +146,14 @@ export default class LearnNextPlugin extends Plugin {
 			newId: () => crypto.randomUUID(),
 		});
 		for (const { title, error } of failed) new Notice(`Learn Next: couldn't create "${title}". ${error}`, 10_000);
-		// If nothing could be created, keep the suggestions so they can be tried again.
-		if (created.length > 0) await this.clearPending(pending);
 		this.requestCheck();
 		this.syncTodoist();
+		return created.map((page) => page.title);
 	}
 
 	/** Not awaited anywhere: Todoist must never hold up the Obsidian side. */
 	syncTodoist(): void {
 		void this.todoist.sync();
-	}
-
-	private async clearPending(pending: PendingRefill): Promise<void> {
-		// A newer refill may have replaced them while the preview was open.
-		if (this.data.pending !== pending) return;
-		this.data.pending = null;
-		await this.save();
-		this.updateStatusBar();
 	}
 
 	private embeddingsPath(): string {
