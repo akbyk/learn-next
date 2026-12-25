@@ -12,8 +12,9 @@ export function askInNotice(question: string, yes: string, no: string): Promise<
 	});
 }
 
-/** A notice that does something when clicked. */
-export function clickableNotice(text: string, onClick: () => void): void {
-	const notice = new Notice(text, 15_000);
+/** A notice that stays until it's clicked, and then does something. */
+export function clickableNotice(text: string, onClick: () => void): Notice {
+	const notice = new Notice(text, 0);
 	notice.containerEl.addEventListener("click", onClick);
+	return notice;
 }

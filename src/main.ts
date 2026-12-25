@@ -30,6 +30,7 @@ export default class LearnNextPlugin extends Plugin {
 	private embedTimer: number | null = null;
 	private todoist!: TodoistSync;
 	private statusBar!: HTMLElement;
+	private readyNotice: Notice | null = null;
 	private ready = false;
 	private checkTimer: number | null = null;
 	private checking = false;
@@ -120,6 +121,7 @@ export default class LearnNextPlugin extends Plugin {
 		this.updateStatusBar();
 
 		this.register(() => {
+			this.readyNotice?.hide();
 			if (this.checkTimer !== null) window.clearTimeout(this.checkTimer);
 			if (this.embedTimer !== null) window.clearTimeout(this.embedTimer);
 		});
@@ -136,7 +138,9 @@ export default class LearnNextPlugin extends Plugin {
 		const text = count > 0
 			? `Learn Next: ${count} new topic${count === 1 ? "" : "s"} ready. Click to choose.`
 			: "Learn Next: every suggestion was dropped. Click to see why.";
-		clickableNotice(text, () => this.openPreview());
+		// A refill can take 10 minutes, so the notice waits for Alaz. Only show the latest one.
+		this.readyNotice?.hide();
+		this.readyNotice = clickableNotice(text, () => this.openPreview());
 	}
 
 	private updateStatusBar(): void {
@@ -151,6 +155,8 @@ export default class LearnNextPlugin extends Plugin {
 	private openPreview(): void {
 		const { pending } = this.data;
 		if (!pending || this.refiller.running) return;
+		this.readyNotice?.hide(); // also when opened from the status bar
+		this.readyNotice = null;
 		new PreviewModal(this.app, pending, {
 			create: (topics) => this.createPages(pending, topics),
 			closed: async () => {

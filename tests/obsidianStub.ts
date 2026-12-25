@@ -87,6 +87,7 @@ export class Notice {
 	constructor(message: string) {
 		notices.push(message);
 	}
+	hide(): void {}
 }
 
 const element = { addClass() {}, setText() {}, toggle() {} };
