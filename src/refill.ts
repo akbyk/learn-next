@@ -1,7 +1,14 @@
 import { CONFIG } from "./config";
 import type { CheckResult } from "./learnPages";
 import { OllamaUnreachableError } from "./ollama";
-import { BadAnswerError, buildPrompt, parseTopics, topicSchema, validateTopics } from "./prompt";
+import {
+	BadAnswerError,
+	buildPrompt,
+	parseTopics,
+	topicSchema,
+	validateTopics,
+	type Suggestion,
+} from "./prompt";
 import { collectInput } from "./recent";
 import type { LearnNextData, PendingRefill } from "./state";
 import type { VaultPort } from "./vault";
@@ -13,6 +20,8 @@ export interface RefillDeps {
 	now: () => number;
 	/** Asks the chat model and returns its raw answer. */
 	generate: (prompt: { system: string; user: string }, schema: object) => Promise<string>;
+	/** Drops topics that mean the same as something known. */
+	dropDuplicates: (topics: Suggestion[]) => Promise<PendingRefill>;
 	/** Suggestions are waiting for a review. */
 	notifyReady: (pending: PendingRefill) => void;
 	notifyError: (message: string) => void;
@@ -94,7 +103,9 @@ export class Refiller {
 			if (!(error instanceof BadAnswerError)) throw error;
 			raw = await ask(); // one retry, and a second bad answer is an error
 		}
-		return validateTopics(raw, input);
+		const valid = validateTopics(raw, input);
+		const unique = await this.deps.dropDuplicates(valid.topics);
+		return { topics: unique.topics, dropped: [...valid.dropped, ...unique.dropped] };
 	}
 }
 

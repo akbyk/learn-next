@@ -33,6 +33,7 @@ function restart(): void {
 			if (next instanceof Error) throw next;
 			return next;
 		},
+		dropDuplicates: async (topics) => ({ topics, dropped: [] }),
 		notifyReady: (p) => ready.push(p),
 		notifyError: (m) => errors.push(m),
 		onChange: () => {},

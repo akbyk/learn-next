@@ -29,7 +29,8 @@ export class Ollama {
 			stream: false,
 			think: options.think ?? false,
 			format: schema,
-			options: { num_ctx: 8192 },
+			// num_predict stops a model that keeps repeating itself. 8 topics need about 1000 tokens.
+			options: { num_ctx: 8192, num_predict: 4096 },
 			keep_alive: 0, // free the memory right after the refill
 		})) as { message?: { content?: string } };
 		return answer.message?.content ?? "";

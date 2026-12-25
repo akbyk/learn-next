@@ -1,5 +1,6 @@
 import { Notice, Plugin, requestUrl } from "obsidian";
 import { CONFIG } from "./config";
+import { dropDuplicates, EmbeddingStore, type EmbeddingFile } from "./embeddings";
 import { createPages, PageTracker } from "./learnPages";
 import { askInNotice, clickableNotice } from "./notices";
 import { ObsidianVault } from "./obsidianVault";
@@ -9,6 +10,7 @@ import type { Suggestion } from "./prompt";
 import { Refiller } from "./refill";
 import { LearnNextSettingTab } from "./settings";
 import { parseData, type LearnNextData, type PendingRefill } from "./state";
+import { isInFolder } from "./vault";
 
 /** requestUrl isn't bound by CORS, unlike fetch. throw: false gives us the error text. */
 const http: Http = async (request) => {
@@ -22,6 +24,8 @@ export default class LearnNextPlugin extends Plugin {
 	private tracker!: PageTracker;
 	private refiller!: Refiller;
 	private ollama = new Ollama(http);
+	private embeddings!: EmbeddingStore;
+	private embedTimer: number | null = null;
 	private statusBar!: HTMLElement;
 	private ready = false;
 	private checkTimer: number | null = null;
@@ -49,12 +53,25 @@ export default class LearnNextPlugin extends Plugin {
 			requestCheck: () => this.requestCheck(),
 		});
 
+		const embed = (texts: string[]): Promise<number[][]> => this.ollama.embed(texts);
+		this.embeddings = new EmbeddingStore({
+			vault: this.vault,
+			embed,
+			load: () => this.loadEmbeddings(),
+			save: (file) => this.app.vault.adapter.write(this.embeddingsPath(), JSON.stringify(file)),
+			onModelChange: async () => {
+				for (const topic of this.data.rejected) topic.vector = null;
+				await this.save();
+			},
+		});
 		this.refiller = new Refiller({
 			vault: this.vault,
 			data: this.data,
 			save: () => this.save(),
 			now: () => Date.now(),
 			generate: (prompt, schema) => this.ollama.generate(prompt, schema),
+			dropDuplicates: (topics) =>
+				dropDuplicates(topics, this.data.rejected, this.embeddings, embed),
 			notifyReady: (pending) => this.notifyReady(pending),
 			notifyError: (message) => new Notice(`Learn Next: ${message}`, 10_000),
 			onChange: () => this.updateStatusBar(),
@@ -66,6 +83,11 @@ export default class LearnNextPlugin extends Plugin {
 			name: "Refill now",
 			callback: () => void this.refiller.run(true),
 		});
+		this.addCommand({
+			id: "show-closest-notes",
+			name: "Show closest notes",
+			callback: () => void this.logClosestNotes(),
+		});
 
 		this.statusBar = this.addStatusBarItem();
 		this.statusBar.addClass("mod-clickable");
@@ -74,6 +96,7 @@ export default class LearnNextPlugin extends Plugin {
 
 		this.register(() => {
 			if (this.checkTimer !== null) window.clearTimeout(this.checkTimer);
+			if (this.embedTimer !== null) window.clearTimeout(this.embedTimer);
 		});
 		// Before the layout is ready, Obsidian fires a "create" event for every existing file.
 		this.app.workspace.onLayoutReady(() => this.watchVault());
@@ -134,17 +157,65 @@ export default class LearnNextPlugin extends Plugin {
 		this.updateStatusBar();
 	}
 
+	private embeddingsPath(): string {
+		return `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/embeddings.json`;
+	}
+
+	private async loadEmbeddings(): Promise<EmbeddingFile | null> {
+		const { adapter } = this.app.vault;
+		if (!(await adapter.exists(this.embeddingsPath()))) return null;
+		try {
+			return JSON.parse(await adapter.read(this.embeddingsPath())) as EmbeddingFile;
+		} catch (error) {
+			console.warn("Learn Next: embeddings.json is unreadable and will be rebuilt", error);
+			return null;
+		}
+	}
+
+	/** Embeds changed notes once Alaz has stopped editing for a while. */
+	private scheduleEmbedding(): void {
+		if (this.embedTimer !== null) window.clearTimeout(this.embedTimer);
+		this.embedTimer = window.setTimeout(() => {
+			this.embedTimer = null;
+			void this.updateEmbeddings();
+		}, CONFIG.embedDebounceMs);
+	}
+
+	private async updateEmbeddings(): Promise<void> {
+		try {
+			await this.embeddings.update();
+		} catch (error) {
+			// Ollama is often off, and the next edit or refill catches up. Not worth a notice.
+			console.debug("Learn Next: notes not embedded yet", error);
+		}
+	}
+
+	private async logClosestNotes(): Promise<void> {
+		try {
+			await this.embeddings.update();
+		} catch (error) {
+			new Notice(`Learn Next: ${error instanceof Error ? error.message : String(error)} Using stored scores.`);
+		}
+		console.table(
+			this.embeddings.closestPairs(20).map(({ a, b, score }) => ({ score: score.toFixed(3), a, b })),
+		);
+		new Notice("Learn Next: the closest notes are in the developer console (Ctrl+Shift+I).");
+	}
+
 	private watchVault(): void {
 		const { vault, metadataCache } = this.app;
-		this.registerEvent(vault.on("create", () => this.requestCheck()));
-		this.registerEvent(vault.on("delete", () => this.requestCheck()));
+		this.registerEvent(vault.on("create", (file) => this.onVaultChange(file.path)));
+		this.registerEvent(vault.on("delete", (file) => this.onVaultChange(file.path)));
 		this.registerEvent(
 			vault.on("rename", (file, oldPath) => {
+				this.embeddings.renamed(oldPath, file.path);
+				if (isInFolder(oldPath, CONFIG.techFolder)) this.scheduleEmbedding();
+				this.onVaultChange(file.path);
 				void this.tracker.renamed(oldPath, file.path).then(() => this.requestCheck());
 			}),
 		);
 		// Tags are read from the metadata cache, which updates shortly after the file does.
-		this.registerEvent(metadataCache.on("changed", () => this.requestCheck()));
+		this.registerEvent(metadataCache.on("changed", (file) => this.onVaultChange(file.path)));
 
 		// At startup, wait until every note is indexed. "resolved" has already
 		// fired if the plugin is enabled later, so look at the cache first.
@@ -152,9 +223,15 @@ export default class LearnNextPlugin extends Plugin {
 			if (this.ready || !this.vault.isIndexed()) return;
 			this.ready = true;
 			this.requestCheck();
+			void this.embeddings.load().then(() => this.updateEmbeddings());
 		};
 		this.registerEvent(metadataCache.on("resolved", startWhenIndexed));
 		startWhenIndexed();
+	}
+
+	private onVaultChange(path: string): void {
+		this.requestCheck();
+		if (this.ready && isInFolder(path, CONFIG.techFolder)) this.scheduleEmbedding();
 	}
 
 	/** Runs a check soon. Many events in a row lead to one check. */
