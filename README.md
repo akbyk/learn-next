@@ -34,8 +34,6 @@ The names and all other constants are in `src/config.ts`. Rebuild after changing
 
 To update, build again, copy the same three files, and turn the plugin off and on.
 
-`data.json` in the plugin folder holds the Todoist token as plain text. Keep it out of git, and remember that it is synced along with `.obsidian`. `embeddings.json` can be deleted at any time.
-
 ## Use
 
 A refill runs by itself about a minute after the last `#learn` page is gone. It works in the background and can take 10 minutes on a slow computer. The new pages then appear in the folders of the notes that inspired them.
