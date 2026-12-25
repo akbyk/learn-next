@@ -1,0 +1,196 @@
+import type { DroppedTopic } from "./state";
+import { titleKey } from "./text";
+
+export const KINDS = ["close", "deeper", "wildcard"] as const;
+export type Kind = (typeof KINDS)[number];
+
+export interface Suggestion {
+	title: string;
+	kind: Kind;
+	source: string; // title of a recent note
+	sourcePath: string; // its path, filled in by the plugin
+	summary: string;
+	reason: string;
+	question: string;
+}
+
+export interface RecentNote {
+	title: string;
+	path: string;
+	excerpt: string;
+}
+
+export interface PromptInput {
+	recent: RecentNote[];
+	/** Titles of all notes in the tech folder, most recently edited first. */
+	existingTitles: string[];
+	rejectedTitles: string[];
+	focus: string;
+}
+
+// Room for the titles in the 8192-token context. Anything cut off is still caught by validation.
+const EXISTING_TITLES_CHARS = 6000;
+const REJECTED_TITLES_CHARS = 2000;
+
+export function buildPrompt(input: PromptInput): { system: string; user: string } {
+	const system = `You suggest what a student should study next, based on their recent notes.
+
+The reader is a 4th-year computer engineering student. Skip beginner basics.
+
+Rules:
+- Suggest only well-known, real concepts, tools or techniques. Never invent features or tools.
+- Each topic must be narrow enough for one note, and must be something the student has no note on yet.
+- Connect each topic to one recent note. Copy that note's title exactly into "source".
+- Return exactly 8 topics in this order: 5 "close", 2 "deeper", 1 "wildcard".
+  - close: a neighbouring topic, at the same level as the source note.
+  - deeper: how something in the source note works underneath, or an advanced part of it.
+  - wildcard: a topic from a different area that the source note makes interesting.
+- Spread the topics over different recent notes.
+
+Fields:
+- "title": the usual name of the topic, 1 to 5 words.
+- "summary": one sentence defining the topic. Don't mention the source note.
+- "reason": one sentence on why the topic matters next to the source note.
+- "question": one open question that writing the note should answer. Start with How, Why, When or What. No yes/no questions.
+
+Write in English. Answer only with JSON.`;
+
+	const parts = [
+		"Recent notes:\n\n" +
+			input.recent.map((n) => `### ${n.title}\n${n.excerpt || "(empty)"}`).join("\n\n"),
+		"Notes that already exist, so don't suggest these topics or renamed versions of them:\n" +
+			titleList(input.existingTitles, EXISTING_TITLES_CHARS),
+	];
+	if (input.rejectedTitles.length > 0) {
+		// Newest rejections are last in the list and matter most.
+		parts.push(
+			"Topics the student rejected, so don't suggest these or anything very similar:\n" +
+				titleList([...input.rejectedTitles].reverse(), REJECTED_TITLES_CHARS),
+		);
+	}
+	const focus = input.focus.trim();
+	if (focus) parts.push(`Focus this month: ${focus}\nPrefer topics that serve this focus.`);
+	parts.push("Suggest the 8 topics now.");
+	return { system, user: parts.join("\n\n") };
+}
+
+function titleList(titles: string[], maxChars: number): string {
+	let list = "";
+	for (const title of titles) {
+		if (list.length + title.length + 3 > maxChars) break;
+		list += `- ${title}\n`;
+	}
+	return list.trimEnd();
+}
+
+/** JSON schema for Ollama. The source is an enum, so the model can only pick a recent note. */
+export function topicSchema(recent: RecentNote[]): object {
+	const text = { type: "string" };
+	return {
+		type: "object",
+		properties: {
+			topics: {
+				type: "array",
+				minItems: 8,
+				maxItems: 8,
+				items: {
+					type: "object",
+					properties: {
+						title: text,
+						kind: { type: "string", enum: KINDS },
+						source: { type: "string", enum: [...new Set(recent.map((n) => n.title))] },
+						summary: text,
+						reason: text,
+						question: text,
+					},
+					required: ["title", "kind", "source", "summary", "reason", "question"],
+				},
+			},
+		},
+		required: ["topics"],
+	};
+}
+
+/** The model's answer wasn't usable JSON. */
+export class BadAnswerError extends Error {}
+
+/** Reads the raw answer. Throws BadAnswerError if it isn't a JSON object with a list of topics. */
+export function parseTopics(raw: string): unknown[] {
+	let answer: unknown;
+	try {
+		// Some models wrap JSON in a code fence even when told not to.
+		answer = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+	} catch {
+		throw new BadAnswerError("The model didn't return valid JSON.");
+	}
+	const topics = (answer as { topics?: unknown } | null)?.topics;
+	if (!Array.isArray(topics) || topics.length === 0) {
+		throw new BadAnswerError("The model's JSON has no topics.");
+	}
+	return topics;
+}
+
+/** Drops topics that break the rules. Duplicates by meaning are handled later, in refill.ts. */
+export function validateTopics(
+	raw: unknown[],
+	input: PromptInput,
+): { topics: Suggestion[]; dropped: DroppedTopic[] } {
+	const topics: Suggestion[] = [];
+	const dropped: DroppedTopic[] = [];
+	const sources = new Map(input.recent.map((n) => [titleKey(n.title), n]));
+	const existing = new Map(input.existingTitles.map((t) => [titleKey(t), t]));
+	const rejected = new Map(input.rejectedTitles.map((t) => [titleKey(t), t]));
+	const seen = new Map<string, string>();
+
+	for (const item of raw) {
+		const fields = (item ?? {}) as Record<string, unknown>;
+		const get = (name: string): string => {
+			const value = fields[name];
+			return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+		};
+		const title = get("title");
+		const drop = (reason: string, match?: string): void => {
+			dropped.push({ title: title || "(no title)", reason, ...(match ? { match } : {}) });
+		};
+
+		const empty = ["title", "summary", "reason", "question"].filter((name) => !get(name));
+		if (empty.length > 0) {
+			drop(`Missing ${empty.join(", ")}`);
+			continue;
+		}
+		const kind = KINDS.find((k) => k === get("kind"));
+		if (!kind) {
+			drop("Unknown kind");
+			continue;
+		}
+		const source = sources.get(titleKey(get("source")));
+		if (!source) {
+			drop("Source is not a recent note");
+			continue;
+		}
+		const key = titleKey(title);
+		if (existing.has(key)) {
+			drop("You already have this note", existing.get(key));
+			continue;
+		}
+		if (rejected.has(key)) {
+			drop("You rejected this topic", rejected.get(key));
+			continue;
+		}
+		if (seen.has(key)) {
+			drop("Suggested twice", seen.get(key));
+			continue;
+		}
+		seen.set(key, title);
+		topics.push({
+			title,
+			kind,
+			source: source.title,
+			sourcePath: source.path,
+			summary: get("summary"),
+			reason: get("reason"),
+			question: get("question"),
+		});
+	}
+	return { topics, dropped };
+}
