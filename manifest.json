@@ -1,0 +1,9 @@
+{
+	"id": "learn-next",
+	"name": "Learn Next",
+	"version": "0.1.0",
+	"minAppVersion": "1.8.7",
+	"description": "Suggests what to learn next from the notes you have been studying.",
+	"author": "Alaz",
+	"isDesktopOnly": true
+}

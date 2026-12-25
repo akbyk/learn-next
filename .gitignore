@@ -1,0 +1,22 @@
+# Dependencies and build output
+node_modules/
+main.js
+*.map
+
+# Plugin data (holds the Todoist token) and embeddings
+data.json
+embeddings.json
+
+# Local test vault
+test-vault/
+
+# Working notes for Alaz and Claude only
+CLAUDE.md
+docs/
+CHECKS.md
+DECISIONS.md
+smoke-output.md
+
+.vscode
+.idea
+.DS_Store
