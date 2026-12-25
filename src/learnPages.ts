@@ -1,7 +1,7 @@
 import { CONFIG } from "./config";
 import type { Kind, Suggestion } from "./prompt";
 import type { LearnNextData, TrackedPage } from "./state";
-import { cleanFilename } from "./text";
+import { cleanFilename, titleKey } from "./text";
 import { baseName, isInFolder, type NoteInfo, type VaultPort } from "./vault";
 
 /** How a tracked page looks in the vault right now. */
@@ -170,14 +170,55 @@ export class PageTracker {
 		});
 	}
 
-	private async end(page: TrackedPage, _status: PageStatus): Promise<void> {
+	private async end(page: TrackedPage, status: PageStatus): Promise<void> {
 		const { data } = this.deps;
+		if (status === "finished") await this.linkFromSource(page);
+		if (status === "missing" && !data.rejected.some((r) => titleKey(r.title) === titleKey(page.title))) {
+			// The file is gone, so this relies on what was stored when it was created.
+			data.rejected.push({ title: page.title, summary: page.summary, vector: null });
+		}
+		if (data.todoist?.pageId === page.id) {
+			data.todoist.end = status === "missing" ? "delete" : "complete";
+		}
+		data.pages = data.pages.filter((p) => p.id !== page.id);
 		this.waiting.delete(page.id);
 		this.asked.delete(page.id);
 		this.confirmedDeleted.delete(page.id);
-		data.pages = data.pages.filter((p) => p.id !== page.id);
 		await this.deps.save();
 	}
+
+	private async linkFromSource(page: TrackedPage): Promise<void> {
+		const { vault } = this.deps;
+		if (!vault.note(page.source)) return;
+		try {
+			const link = vault.linkText(page.path, page.source);
+			await vault.editQuietly(page.source, (text) => addLearnedLink(text, link));
+		} catch (error) {
+			// The page is still finished, only the link is missing.
+			console.error(`Learn Next: couldn't add a link to ${page.source}`, error);
+		}
+	}
+}
+
+/** Adds a link under "## Learned next", creating the section at the end if needed. */
+export function addLearnedLink(text: string, link: string): string {
+	const eol = text.includes("\r\n") ? "\r\n" : "\n";
+	const lines = text.split(/\r?\n/);
+	const heading = lines.findIndex((line) => /^## Learned next\s*$/i.test(line));
+	if (heading === -1) {
+		const body = text.trimEnd();
+		return `${body}${body ? eol + eol : ""}## Learned next${eol}${eol}- [[${link}]]${eol}`;
+	}
+	const next = lines.findIndex((line, i) => i > heading && /^#{1,2} /.test(line));
+	const sectionEnd = next === -1 ? lines.length : next;
+	const section = lines.slice(heading, sectionEnd);
+	if (section.some((line) => line.includes(`[[${link}]]`) || line.includes(`[[${link}|`))) return text;
+	// Insert after the last line with text, so the list stays together.
+	let last = sectionEnd - 1;
+	while (lines[last]!.trim() === "") last--;
+	lines.splice(last + 1, 0, ...(last === heading ? [""] : []), `- [[${link}]]`);
+	if (lines[lines.length - 1] !== "") lines.push(""); // end the file with a newline
+	return lines.join(eol);
 }
 
 function statusOf(note: NoteInfo | null): PageStatus {
