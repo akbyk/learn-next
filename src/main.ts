@@ -7,6 +7,7 @@ import { ObsidianVault } from "./obsidianVault";
 import { Ollama, type Http } from "./ollama";
 import { PreviewModal } from "./previewModal";
 import type { Suggestion } from "./prompt";
+import { RELATED_VIEW, RelatedView } from "./relatedView";
 import { Refiller } from "./refill";
 import { LearnNextSettingTab } from "./settings";
 import { parseData, type LearnNextData, type PendingRefill } from "./state";
@@ -97,6 +98,20 @@ export default class LearnNextPlugin extends Plugin {
 			id: "show-closest-notes",
 			name: "Show closest notes",
 			callback: () => void this.logClosestNotes(),
+		});
+		this.registerView(
+			RELATED_VIEW,
+			(leaf) =>
+				new RelatedView(leaf, {
+					vault: this.vault,
+					embeddings: this.embeddings,
+					techFolder: CONFIG.techFolder,
+				}),
+		);
+		this.addCommand({
+			id: "open-related-notes",
+			name: "Open related notes",
+			callback: () => void this.app.workspace.ensureSideLeaf(RELATED_VIEW, "right", { active: true, reveal: true }),
 		});
 
 		this.statusBar = this.addStatusBarItem();
@@ -204,6 +219,14 @@ export default class LearnNextPlugin extends Plugin {
 			// Ollama is often off, and the next edit or refill catches up. Not worth a notice.
 			console.debug("Learn Next: notes not embedded yet", error);
 		}
+		this.refreshRelated();
+	}
+
+	private refreshRelated(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(RELATED_VIEW)) {
+			// Obsidian loads background tabs lazily, so the view may still be a placeholder.
+			if (leaf.view instanceof RelatedView) leaf.view.refresh();
+		}
 	}
 
 	private async logClosestNotes(): Promise<void> {
@@ -242,7 +265,10 @@ export default class LearnNextPlugin extends Plugin {
 			this.ready = true;
 			this.requestCheck();
 			this.syncTodoist();
-			void this.embeddings.load().then(() => this.updateEmbeddings());
+			void this.embeddings.load().then(() => {
+				this.refreshRelated();
+				return this.updateEmbeddings();
+			});
 		};
 		this.registerEvent(metadataCache.on("resolved", startWhenIndexed));
 		startWhenIndexed();
