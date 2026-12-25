@@ -19,8 +19,8 @@ export interface CheckResult {
 	settled: boolean;
 	/** When to check again to confirm something, if nothing else happens first. */
 	nextCheckAt: number | null;
-	/** Pages that ended in this check. */
-	ended: number;
+	/** A page ended or was found at a new path, so Todoist may need an update. */
+	pagesChanged: boolean;
 }
 
 export interface TrackerDeps {
@@ -60,7 +60,7 @@ export class PageTracker {
 			this.waiting.clear();
 			if (!this.warnedFolder) this.deps.warnFolderMissing();
 			this.warnedFolder = true;
-			return { count: null, settled: false, nextCheckAt: null, ended: 0 };
+			return { count: null, settled: false, nextCheckAt: null, pagesChanged: false };
 		}
 		this.warnedFolder = false;
 
@@ -121,7 +121,12 @@ export class PageTracker {
 		if (confirmed.length > 0) {
 			settled = data.pages.every((p) => statuses.get(p.id) === "active");
 		}
-		return { count: this.countLearnPages(), settled, nextCheckAt, ended: confirmed.length };
+		return {
+			count: this.countLearnPages(),
+			settled,
+			nextCheckAt,
+			pagesChanged: pathsChanged || confirmed.length > 0,
+		};
 	}
 
 	/** All #learn pages in the tech folder, including the ones Alaz tagged by hand. */
@@ -133,8 +138,11 @@ export class PageTracker {
 			.filter((n) => n.isLearn ?? tracked.has(n.path)).length;
 	}
 
-	/** Follows a renamed note or folder. Safe to call more than once for the same rename. */
-	async renamed(oldPath: string, newPath: string): Promise<void> {
+	/**
+	 * Follows a renamed note or folder. Safe to call more than once for the same rename.
+	 * Returns whether a stored path changed.
+	 */
+	async renamed(oldPath: string, newPath: string): Promise<boolean> {
 		const { data } = this.deps;
 		let changed = false;
 		const follow = (path: string): string => {
@@ -148,6 +156,7 @@ export class PageTracker {
 		}
 		for (const topic of data.pending?.topics ?? []) topic.sourcePath = follow(topic.sourcePath);
 		if (changed) await this.deps.save();
+		return changed;
 	}
 
 	/** Finds the page's note, also if it was moved while Obsidian was closed. */

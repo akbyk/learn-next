@@ -32,4 +32,10 @@ export class LearnNextSettingTab extends PluginSettingTab {
 				});
 			});
 	}
+
+	/** Called when the tab closes. A new token takes effect right away. */
+	hide(): void {
+		super.hide();
+		this.plugin.syncTodoist();
+	}
 }

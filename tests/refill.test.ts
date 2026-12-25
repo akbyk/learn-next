@@ -42,7 +42,7 @@ function restart(): void {
 
 /** Reports the number of pages, then again after the wait. */
 async function stayAt(count: number): Promise<void> {
-	const check = { count, settled: true, nextCheckAt: null, ended: 0 };
+	const check = { count, settled: true, nextCheckAt: null, pagesChanged: false };
 	refiller.onCheck(check);
 	now += MIN;
 	refiller.onCheck(check);

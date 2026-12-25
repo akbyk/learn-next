@@ -10,6 +10,7 @@ import type { Suggestion } from "./prompt";
 import { Refiller } from "./refill";
 import { LearnNextSettingTab } from "./settings";
 import { parseData, type LearnNextData, type PendingRefill } from "./state";
+import { TodoistSync } from "./todoist";
 import { isInFolder } from "./vault";
 
 /** requestUrl isn't bound by CORS, unlike fetch. throw: false gives us the error text. */
@@ -26,6 +27,7 @@ export default class LearnNextPlugin extends Plugin {
 	private ollama = new Ollama(http);
 	private embeddings!: EmbeddingStore;
 	private embedTimer: number | null = null;
+	private todoist!: TodoistSync;
 	private statusBar!: HTMLElement;
 	private ready = false;
 	private checkTimer: number | null = null;
@@ -75,6 +77,14 @@ export default class LearnNextPlugin extends Plugin {
 			notifyReady: (pending) => this.notifyReady(pending),
 			notifyError: (message) => new Notice(`Learn Next: ${message}`, 10_000),
 			onChange: () => this.updateStatusBar(),
+		});
+
+		this.todoist = new TodoistSync({
+			http,
+			data: this.data,
+			save: () => this.save(),
+			vaultName: this.app.vault.getName(),
+			notify: (message) => new Notice(`Learn Next: ${message}`, 10_000),
 		});
 
 		this.addSettingTab(new LearnNextSettingTab(this.app, this));
@@ -147,6 +157,12 @@ export default class LearnNextPlugin extends Plugin {
 		// If nothing could be created, keep the suggestions so they can be tried again.
 		if (created.length > 0) await this.clearPending(pending);
 		this.requestCheck();
+		this.syncTodoist();
+	}
+
+	/** Not awaited anywhere: Todoist must never hold up the Obsidian side. */
+	syncTodoist(): void {
+		void this.todoist.sync();
 	}
 
 	private async clearPending(pending: PendingRefill): Promise<void> {
@@ -211,7 +227,9 @@ export default class LearnNextPlugin extends Plugin {
 				this.embeddings.renamed(oldPath, file.path);
 				if (isInFolder(oldPath, CONFIG.techFolder)) this.scheduleEmbedding();
 				this.onVaultChange(file.path);
-				void this.tracker.renamed(oldPath, file.path).then(() => this.requestCheck());
+				void this.tracker.renamed(oldPath, file.path).then((changed) => {
+					if (changed) this.syncTodoist();
+				});
 			}),
 		);
 		// Tags are read from the metadata cache, which updates shortly after the file does.
@@ -223,6 +241,7 @@ export default class LearnNextPlugin extends Plugin {
 			if (this.ready || !this.vault.isIndexed()) return;
 			this.ready = true;
 			this.requestCheck();
+			this.syncTodoist();
 			void this.embeddings.load().then(() => this.updateEmbeddings());
 		};
 		this.registerEvent(metadataCache.on("resolved", startWhenIndexed));
@@ -252,6 +271,7 @@ export default class LearnNextPlugin extends Plugin {
 		this.checking = true;
 		try {
 			const result = await this.tracker.check();
+			if (result.pagesChanged) this.syncTodoist();
 			const times = [result.nextCheckAt, this.refiller.onCheck(result)].filter((t) => t !== null);
 			// Keep an earlier check that an event asked for in the meantime.
 			if (times.length > 0 && this.checkTimer === null) {
