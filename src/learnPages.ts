@@ -1,6 +1,8 @@
 import { CONFIG } from "./config";
+import type { Kind, Suggestion } from "./prompt";
 import type { LearnNextData, TrackedPage } from "./state";
-import { isInFolder, type NoteInfo, type VaultPort } from "./vault";
+import { cleanFilename } from "./text";
+import { baseName, isInFolder, type NoteInfo, type VaultPort } from "./vault";
 
 /** How a tracked page looks in the vault right now. */
 type PageStatus =
@@ -190,4 +192,73 @@ export function renamedPath(path: string, oldPath: string, newPath: string): str
 	if (path === oldPath) return newPath;
 	if (path.startsWith(oldPath + "/")) return newPath + path.slice(oldPath.length);
 	return path;
+}
+
+const WHY: Record<Kind, string> = {
+	close: "Close to",
+	deeper: "Goes deeper than",
+	wildcard: "A wildcard, inspired by",
+};
+
+/** The starter page for a topic. */
+export function pageContent(topic: Suggestion, id: string, sourceLink: string, date: string): string {
+	const docs = `https://duckduckgo.com/?q=${encodeURIComponent(`${topic.title} official documentation`)}`;
+	return `---
+tags: [learn]
+learn-id: ${id}
+learn-source: ${JSON.stringify(`[[${sourceLink}]]`)}
+learn-kind: ${topic.kind}
+learn-created: ${date}
+---
+
+# ${topic.title}
+
+> **Why:** ${WHY[topic.kind]} [[${sourceLink}]]. ${topic.reason}
+> **Docs:** ${docs}
+
+**Question:** ${topic.question}
+
+`;
+}
+
+/** Creates and tracks a page per topic. Existing files are never touched, only reported. */
+export async function createPages(
+	topics: Suggestion[],
+	deps: { vault: VaultPort; data: LearnNextData; save: () => Promise<void>; now: () => number; newId: () => string },
+): Promise<{ created: TrackedPage[]; failed: { title: string; error: string }[] }> {
+	const { vault, data } = deps;
+	const created: TrackedPage[] = [];
+	const failed: { title: string; error: string }[] = [];
+	for (const topic of topics) {
+		const path = `${CONFIG.techFolder}/${cleanFilename(topic.title)}.md`;
+		const id = deps.newId();
+		const now = new Date(deps.now());
+		// The source may have been deleted since the refill. Then the link is just unresolved.
+		const sourceLink = vault.note(topic.sourcePath)
+			? vault.linkText(topic.sourcePath, path)
+			: baseName(topic.sourcePath);
+		try {
+			await vault.create(path, pageContent(topic, id, sourceLink, localDate(now)));
+		} catch (error) {
+			failed.push({ title: topic.title, error: error instanceof Error ? error.message : String(error) });
+			continue;
+		}
+		const page: TrackedPage = {
+			id,
+			path,
+			title: topic.title,
+			summary: topic.summary,
+			source: topic.sourcePath,
+			created: now.toISOString(),
+		};
+		data.pages.push(page);
+		created.push(page);
+		await deps.save();
+	}
+	return { created, failed };
+}
+
+function localDate(date: Date): string {
+	const pad = (n: number): string => String(n).padStart(2, "0");
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }

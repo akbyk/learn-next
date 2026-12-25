@@ -4,3 +4,24 @@
 	gap: var(--size-4-2);
 	margin-top: var(--size-4-2);
 }
+
+.learn-next-topic {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--size-4-2);
+	padding: var(--size-4-2) 0;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.learn-next-topic small {
+	margin-inline-start: var(--size-4-2);
+}
+
+.learn-next-muted,
+.learn-next-dropped {
+	color: var(--text-muted);
+}
+
+.learn-next-dropped {
+	margin-top: var(--size-4-4);
+}
